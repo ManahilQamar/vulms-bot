@@ -4,7 +4,7 @@ VULMS Update Checker Bot
 Logs into vulms.vu.edu.pk, checks each course's notification badges
 (Quiz / GDB / Assignment / Announcement counts), compares with the
 last known state (stored in Upstash Redis), and sends a WhatsApp
-message via CallMeBot whenever something new shows up.
+message via Meta's WhatsApp Cloud API whenever something new shows up.
 
 Designed to be run periodically (e.g. every 20-30 min) as a Render
 Cron Job. See README.md for full setup instructions.
@@ -26,8 +26,11 @@ VU_PASSWORD = os.environ["VU_PASSWORD"]
 UPSTASH_URL = os.environ["UPSTASH_REDIS_REST_URL"]
 UPSTASH_TOKEN = os.environ["UPSTASH_REDIS_REST_TOKEN"]
 
-CALLMEBOT_PHONE = os.environ["CALLMEBOT_PHONE"]      # e.g. 923001234567 (no +, no 00)
-CALLMEBOT_APIKEY = os.environ["CALLMEBOT_APIKEY"]
+WA_ACCESS_TOKEN = os.environ["WA_ACCESS_TOKEN"]
+WA_PHONE_NUMBER_ID = os.environ["WA_PHONE_NUMBER_ID"]
+WA_RECIPIENT_NUMBER = os.environ["WA_RECIPIENT_NUMBER"]  # e.g. 923135153296 (no +)
+WA_TEMPLATE_NAME = os.environ.get("WA_TEMPLATE_NAME", "vulms_update")
+WA_TEMPLATE_LANG = os.environ.get("WA_TEMPLATE_LANG", "en")
 
 LOGIN_URL = "https://vulms.vu.edu.pk/LMS_LP.aspx"
 HOME_URL = "https://vulms.vu.edu.pk/Home.aspx"
@@ -56,18 +59,37 @@ def redis_set(key, value):
     r.raise_for_status()
 
 
-# ---------- WhatsApp via CallMeBot ----------
+# ---------- WhatsApp via Meta Cloud API ----------
 
 def send_whatsapp(message):
-    url = "https://api.callmebot.com/whatsapp.php"
-    params = {
-        "phone": CALLMEBOT_PHONE,
-        "text": message,
-        "apikey": CALLMEBOT_APIKEY,
+    url = f"https://graph.facebook.com/v20.0/{WA_PHONE_NUMBER_ID}/messages"
+    headers = {
+        "Authorization": f"Bearer {WA_ACCESS_TOKEN}",
+        "Content-Type": "application/json",
     }
+    # WhatsApp template body params can't be empty and shouldn't have
+    # newlines - join changes with " | " instead of "\n" for the template.
+    body_text = " | ".join(message.split("\n"))[:1000]
+
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": WA_RECIPIENT_NUMBER,
+        "type": "template",
+        "template": {
+            "name": WA_TEMPLATE_NAME,
+            "language": {"code": WA_TEMPLATE_LANG},
+            "components": [
+                {
+                    "type": "body",
+                    "parameters": [{"type": "text", "text": body_text}],
+                }
+            ],
+        },
+    }
+
     try:
-        r = requests.get(url, params=params, timeout=20)
-        print(f"CallMeBot response: {r.status_code} {r.text[:200]}")
+        r = requests.post(url, headers=headers, json=payload, timeout=20)
+        print(f"WhatsApp API response: {r.status_code} {r.text[:300]}")
     except Exception as e:
         print(f"Failed to send WhatsApp message: {e}")
 
